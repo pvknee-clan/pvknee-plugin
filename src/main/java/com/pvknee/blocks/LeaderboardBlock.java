@@ -2,7 +2,6 @@ package com.pvknee.blocks;
 
 import com.pvknee.data.Block;
 import com.pvknee.data.Competition;
-import com.pvknee.data.MemberUpdates;
 import com.pvknee.data.Placing;
 import com.pvknee.ui.EmptyState;
 import com.pvknee.ui.Glyphs;
@@ -26,8 +25,8 @@ import net.runelite.client.ui.FontManager;
 
 /**
  * A competition's standings as one ranked table with an optional button under it that opens the full standings on
- * Wise Old Man, or an invitation to take part while nobody has gained yet. Under either, a note says when the
- * standings next update and whether the member's own logouts update them.
+ * Wise Old Man, or an invitation to take part while nobody has gained yet. Under either, a note says when the panel
+ * next reloads the board and whether the member's own logouts update their stats.
  */
 @Slf4j
 class LeaderboardBlock implements BlockRenderer
@@ -48,29 +47,21 @@ class LeaderboardBlock implements BlockRenderer
 		JPanel view = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.BLOCK_GAP));
 		view.setOpaque(false);
 		view.add(standingsView(competition, block, context));
-		view.add(context.liveLabel(() -> updateNote(context.getData().getMemberUpdates(), context.isWomOnLogout()),
+		view.add(context.liveLabel(() -> updateNote(context.getNextBoardLoad().get(), context.isWomOnLogout()),
 			colours.getMuted(), FontManager.getRunescapeSmallFont(), Labels.CONTENT_WIDTH, true));
 		return new Section(header, view);
 	}
 
 	/**
-	 * When the clan script next updates the standings, then what the member's logout setting does for them.
+	 * When the panel next reloads the board, how often members' stats update, then what the member's logout setting
+	 * does for them.
 	 */
-	private static String updateNote(MemberUpdates updates, boolean womOnLogout)
+	private static String updateNote(Instant nextLoad, boolean womOnLogout)
 	{
-		Instant next = updates == null ? null : updates.nextRunAt();
-		String when;
-		if (next == null)
-		{
-			when = "Standings update every hour";
-		}
-		else
-		{
-			Duration left = Duration.between(Instant.now(), next);
-			when = left.isNegative() || left.isZero() ? "Updating soon"
-				: "Next update in " + (left.toMinutes() < 1 ? "<1" : String.valueOf(left.toMinutes())) + " min";
-		}
-		return when + "\n" + (womOnLogout ? "Your stats are updated when you log out."
+		Duration left = nextLoad == null ? Duration.ZERO : Duration.between(Instant.now(), nextLoad);
+		String board = left.isNegative() || left.isZero() ? "Board updating…"
+			: "Board updates in " + (left.toMinutes() < 1 ? "<1" : String.valueOf(left.toMinutes())) + " min";
+		return board + " · Stats update hourly\n" + (womOnLogout ? "Your stats are updated when you log out."
 			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out.");
 	}
 

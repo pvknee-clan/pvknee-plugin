@@ -41,6 +41,8 @@ public class BlockContext
 	PlayerState player;
 	/** Whether "Update Wise Old Man on logout" is on; the page is built again when it changes. */
 	boolean womOnLogout;
+	/** When the panel next reloads the data by itself; null while a load is due or running. */
+	Supplier<Instant> nextBoardLoad;
 	DevLog devLog;
 	/** The bingo page's selected team and tile. */
 	BingoView bingoView;

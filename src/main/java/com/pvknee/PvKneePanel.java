@@ -46,11 +46,6 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private static final int SUPPORTED_VERSION = 1;
 	private static final Duration COUNTDOWN_INTERVAL = Duration.ofMinutes(1);
 	private static final Duration REFRESH_INTERVAL = Duration.ofMinutes(10);
-	/**
-	 * How long after the clan script's member update is due the standings are reloaded: the script copies the
-	 * standings every 5 minutes and the endpoint keeps its response for a minute.
-	 */
-	private static final Duration STANDINGS_DELAY = Duration.ofMinutes(7);
 
 	private final ClanDataClient client;
 	private final BlockRegistry blocks;
@@ -72,11 +67,6 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		refreshDueAt = Instant.now().plus(REFRESH_INTERVAL);
 		refresh(true, false, "timer");
 	});
-	private final Timer standingsTimer = new Timer(0, e ->
-	{
-		restartRefreshTimer();
-		refresh(true, false, "standings update");
-	});
 
 	private ClanData data;
 	/** When the data was last loaded from the endpoint; null while only the saved copy is shown. */
@@ -90,7 +80,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private List<Runnable> liveUpdates = new ArrayList<>();
 	/** Whether the panel is open, so its timers run. */
 	private boolean open;
-	/** When the refresh timer next reloads the data. */
+	/** When the refresh timer next reloads the data; null while the panel is closed. */
 	private Instant refreshDueAt;
 
 	@Inject
@@ -104,7 +94,6 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		this.bingoView = new BingoView(devLog);
 		this.playerInfo = playerInfo;
 		this.config = config;
-		standingsTimer.setRepeats(false);
 
 		setLayout(new BorderLayout(0, 10));
 		setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -133,6 +122,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	@Override
 	public void onActivate()
 	{
+		open = true;
 		if (data == null)
 		{
 			client.loadSaved((saved, savedAt) -> SwingUtilities.invokeLater(() -> showSaved(saved, savedAt)));
@@ -147,10 +137,9 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 			updateLive();
 		}
 
-		open = true;
 		countdownTimer.restart();
-		restartRefreshTimer();
-		scheduleStandingsReload();
+		boolean recent = loadedAt != null && Instant.now().isBefore(loadedAt.plus(REFRESH_INTERVAL));
+		scheduleRefresh(recent ? loadedAt : Instant.now());
 	}
 
 	@Override
@@ -167,36 +156,27 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		open = false;
 		countdownTimer.stop();
 		refreshTimer.stop();
-		standingsTimer.stop();
-	}
-
-	private void restartRefreshTimer()
-	{
-		refreshTimer.restart();
-		refreshDueAt = Instant.now().plus(REFRESH_INTERVAL);
+		refreshDueAt = null;
 	}
 
 	/**
-	 * While the panel is open, reloads the data a few minutes after the clan script's next member update, so the new
-	 * standings show soon after the countdown ends. Not needed when the refresh timer reloads sooner.
+	 * Sets the next automatic reload to one refresh interval after {@code from}, e.g. the last good load, and every
+	 * interval after that.
 	 */
-	private void scheduleStandingsReload()
+	private void scheduleRefresh(Instant from)
 	{
-		standingsTimer.stop();
-		Instant next = data == null || data.getMemberUpdates() == null ? null : data.getMemberUpdates().nextRunAt();
-		if (!open || next == null)
-		{
-			return;
-		}
+		Instant due = from.plus(REFRESH_INTERVAL);
+		refreshTimer.setInitialDelay((int) Math.max(0, Duration.between(Instant.now(), due).toMillis()));
+		refreshTimer.restart();
+		refreshDueAt = due;
+	}
 
-		Instant due = next.plus(STANDINGS_DELAY);
-		Instant now = Instant.now();
-		if (due.isAfter(now) && (refreshDueAt == null || refreshDueAt.isAfter(due)))
-		{
-			devLog.log("refresh: standings reload at {}", Times.time(due));
-			standingsTimer.setInitialDelay((int) Duration.between(now, due).toMillis());
-			standingsTimer.start();
-		}
+	/**
+	 * When the panel next reloads the data by itself; null while a load is due or running, or the panel is closed.
+	 */
+	private Instant nextBoardLoad()
+	{
+		return loading || refreshDueAt == null || !refreshDueAt.isAfter(Instant.now()) ? null : refreshDueAt;
 	}
 
 	/**
@@ -225,6 +205,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 
 		devLog.log("refresh: {}{}", reason, quiet ? " (quiet)" : "");
 		loading = true;
+		updateLive();
 		if (!quiet)
 		{
 			topBar.setLoading(true);
@@ -239,6 +220,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 				{
 					loading = false;
 					topBar.setLoading(false);
+					updateLive();
 					if (!quiet)
 					{
 						errorLine.setMessage("Couldn't load the clan panel. Press the refresh button to try again.", ColorScheme.PROGRESS_ERROR_COLOR);
@@ -259,7 +241,12 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		errorLine.clear();
 		lastUpdatedLine.clear();
 		display(data);
-		scheduleStandingsReload();
+		if (open)
+		{
+			// The next automatic reload counts from this load, whatever started it.
+			scheduleRefresh(at == null ? Instant.now() : at);
+			updateLive();
+		}
 	}
 
 	/**
@@ -276,7 +263,6 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		devLog.log("load: showing saved copy from {}", savedAt);
 		updatedAt = savedAt;
 		display(data);
-		scheduleStandingsReload();
 		if (!loading)
 		{
 			showLastUpdated();
@@ -381,8 +367,8 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 
 		liveUpdates = new ArrayList<>();
 		bingoView.clearListeners();
-		BlockContext context = new BlockContext(data, colours, icons, this, playerInfo.get(), config.updateWomOnLogout(), devLog,
-			bingoView, liveUpdates);
+		BlockContext context = new BlockContext(data, colours, icons, this, playerInfo.get(), config.updateWomOnLogout(),
+			this::nextBoardLoad, devLog, bingoView, liveUpdates);
 
 		content.removeAll();
 		for (Block block : page.getBlocks())
