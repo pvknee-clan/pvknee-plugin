@@ -64,7 +64,7 @@ class LeaderboardBlock implements BlockRenderer
 		JPanel note = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.TITLE_GAP));
 		note.setOpaque(false);
 		note.add(context.liveLabel(() -> boardLine(context.getNextBoardLoad().get()), muted, font, Labels.CONTENT_WIDTH, true));
-		note.add(Labels.label("Stats update hourly\n" + (context.isWomOnLogout() ? "Your stats are also updated when you log out."
+		note.add(Labels.label("Stats auto-update hourly\n" + (context.isWomOnLogout() ? "Your stats are also updated when you log out."
 			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out."),
 			muted, font, Labels.CONTENT_WIDTH, true));
 		return note;
