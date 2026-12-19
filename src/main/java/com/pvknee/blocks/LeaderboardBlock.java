@@ -61,7 +61,7 @@ class LeaderboardBlock implements BlockRenderer
 		Duration left = nextLoad == null ? Duration.ZERO : Duration.between(Instant.now(), nextLoad);
 		String board = left.isNegative() || left.isZero() ? "Board updating…"
 			: "Board updates in " + (left.toMinutes() < 1 ? "<1" : String.valueOf(left.toMinutes())) + " min";
-		return board + " · Stats update hourly\n" + (womOnLogout ? "Your stats are updated when you log out."
+		return board + " · Stats update hourly\n" + (womOnLogout ? "Your stats are also updated when you log out."
 			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out.");
 	}
 
