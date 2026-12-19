@@ -13,6 +13,8 @@ import com.pvknee.ui.Section;
 import com.pvknee.ui.SectionHeader;
 import com.pvknee.ui.Spacing;
 import com.pvknee.ui.ThemeColours;
+import java.awt.Color;
+import java.awt.Font;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -47,22 +49,35 @@ class LeaderboardBlock implements BlockRenderer
 		JPanel view = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.BLOCK_GAP));
 		view.setOpaque(false);
 		view.add(standingsView(competition, block, context));
-		view.add(context.liveLabel(() -> updateNote(context.getNextBoardLoad().get(), context.isWomOnLogout()),
-			colours.getMuted(), FontManager.getRunescapeSmallFont(), Labels.CONTENT_WIDTH, true));
+		view.add(updateNote(context));
 		return new Section(header, view);
 	}
 
 	/**
-	 * When the panel next reloads the board, how often members' stats update, then what the member's logout setting
-	 * does for them.
+	 * When the panel next reloads the board, set a little apart from the lines that only inform: how often members'
+	 * stats update and what the member's logout setting does for them.
 	 */
-	private static String updateNote(Instant nextLoad, boolean womOnLogout)
+	private static JComponent updateNote(BlockContext context)
+	{
+		Color muted = context.getColours().getMuted();
+		Font font = FontManager.getRunescapeSmallFont();
+		JPanel note = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.TITLE_GAP));
+		note.setOpaque(false);
+		note.add(context.liveLabel(() -> boardLine(context.getNextBoardLoad().get()), muted, font, Labels.CONTENT_WIDTH, true));
+		note.add(Labels.label("Stats update hourly\n" + (context.isWomOnLogout() ? "Your stats are also updated when you log out."
+			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out."),
+			muted, font, Labels.CONTENT_WIDTH, true));
+		return note;
+	}
+
+	/**
+	 * e.g. "Board updates in 7 min", or "Board updating…" while a reload is due or running.
+	 */
+	private static String boardLine(Instant nextLoad)
 	{
 		Duration left = nextLoad == null ? Duration.ZERO : Duration.between(Instant.now(), nextLoad);
-		String board = left.isNegative() || left.isZero() ? "Board updating…"
+		return left.isNegative() || left.isZero() ? "Board updating…"
 			: "Board updates in " + (left.toMinutes() < 1 ? "<1" : String.valueOf(left.toMinutes())) + " min";
-		return board + "\nStats update hourly\n" + (womOnLogout ? "Your stats are also updated when you log out."
-			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out.");
 	}
 
 	private static JComponent standingsView(Competition competition, Block block, BlockContext context)
