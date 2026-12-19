@@ -32,9 +32,10 @@ import okhttp3.Response;
 
 /**
  * When the member logs out with "Update Wise Old Man on logout" on, asks Wise Old Man to update the name they were
- * logged in as, so the challenge standings are up to date. Sent on every logout from a normal world, at most once a
- * minute per name, even across restarts. A failed update is tried once more a few seconds later, except when Wise Old
- * Man says too many requests.
+ * logged in as, so the challenge standings are up to date. Sent on every logout from a normal world after a session of
+ * at least a minute, at most once a minute per name, even across restarts. A failed update is tried once more a few
+ * seconds later, except when Wise Old Man says too many requests. The limits keep requests to Wise Old Man few: a
+ * shorter session gains next to nothing, and its profile was often just updated at login by Wise Old Man's own plugin.
  */
 @Singleton
 public class LogoutUpdate
@@ -43,6 +44,8 @@ public class LogoutUpdate
 	private static final String USER_AGENT = "PvKnee-RuneLite-Plugin/1.2";
 	/** The shortest time between two updates for the same name, so a quick relog doesn't send twice. */
 	private static final Duration MIN_GAP = Duration.ofSeconds(60);
+	/** Sessions shorter than this are not sent. */
+	private static final Duration MIN_SESSION = Duration.ofSeconds(60);
 	private static final Duration RETRY_DELAY = Duration.ofSeconds(5);
 	private static final int TOO_MANY_REQUESTS = 429;
 	/** Where the time of the last successful update for a name is kept in the plugin's config. */
@@ -63,6 +66,8 @@ public class LogoutUpdate
 
 	private boolean loggedIn;
 	private boolean normalWorld;
+	/** When this session started; the plugin's start time if it was turned on while logged in. */
+	private Instant sessionStart;
 	/** The pending second try after a failed update; null when there is none. */
 	private volatile ScheduledFuture<?> retry;
 
@@ -88,8 +93,7 @@ public class LogoutUpdate
 		{
 			if (client.getGameState() == GameState.LOGGED_IN)
 			{
-				loggedIn = true;
-				normalWorld = isNormalWorld();
+				startSession();
 			}
 		});
 	}
@@ -111,7 +115,11 @@ public class LogoutUpdate
 	{
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
-			loggedIn = true;
+			// Loading a new area passes through LOGGED_IN again; only the first after the login screen starts a session.
+			if (!loggedIn)
+			{
+				startSession();
+			}
 			normalWorld = isNormalWorld();
 		}
 		else if (event.getGameState() == GameState.LOGIN_SCREEN && loggedIn)
@@ -122,6 +130,13 @@ public class LogoutUpdate
 				update(playerInfo.lastName());
 			}
 		}
+	}
+
+	private void startSession()
+	{
+		loggedIn = true;
+		sessionStart = Instant.now();
+		normalWorld = isNormalWorld();
 	}
 
 	private boolean isNormalWorld()
@@ -140,6 +155,11 @@ public class LogoutUpdate
 		if (!normalWorld)
 		{
 			devLog.log("wom: not a normal world, skipped");
+			return;
+		}
+		if (sessionStart != null && Instant.now().isBefore(sessionStart.plus(MIN_SESSION)))
+		{
+			devLog.log("wom: {} played less than a minute, skipped", player);
 			return;
 		}
 

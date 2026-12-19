@@ -24,7 +24,7 @@ public interface PvKneeConfig extends Config
 	@ConfigItem(
 		keyName = "updateWomOnLogout",
 		name = "Update Wise Old Man on logout",
-		description = "Each time you log out, asks Wise Old Man to update your profile, so your place in the challenges is up to date. Skipped on seasonal, Deadman and other special worlds",
+		description = "Each time you log out, asks Wise Old Man to update your profile, so your place in the challenges is up to date. Skipped after sessions under a minute, and on seasonal, Deadman and other special worlds",
 		warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
 		position = 2
 	)

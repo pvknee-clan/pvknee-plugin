@@ -62,7 +62,8 @@ Participate in boss/skill of the week, or view current events such as bingo boar
 - **Display:** **Show times in UTC** (off): all times in UTC instead of your local time.
 - **Chat:** **Login message** (off): this week's challenges in chat once each time you log in.
 - **Wise Old Man:** **Update on logout** (off): updates your Wise Old Man profile each time you log out, so your
-  place in the challenges stays up to date.
+  place in the challenges stays up to date. Skipped after sessions under a minute, to keep requests to Wise Old Man
+  few.
 - **Bingo** (all on): **Team icons in chat**, **Team icons above heads** and
   **Bingo team overlay**.
 
