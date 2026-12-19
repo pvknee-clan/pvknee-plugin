@@ -46,6 +46,11 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private static final int SUPPORTED_VERSION = 1;
 	private static final Duration COUNTDOWN_INTERVAL = Duration.ofMinutes(1);
 	private static final Duration REFRESH_INTERVAL = Duration.ofMinutes(10);
+	/**
+	 * How long after the clan script's member update is due the standings are reloaded: the script copies the
+	 * standings every 5 minutes and the endpoint keeps its response for a minute.
+	 */
+	private static final Duration STANDINGS_DELAY = Duration.ofMinutes(7);
 
 	private final ClanDataClient client;
 	private final BlockRegistry blocks;
@@ -53,6 +58,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private final DevLog devLog;
 	private final BingoView bingoView;
 	private final PlayerInfo playerInfo;
+	private final PvKneeConfig config;
 	private final TopBar topBar = new TopBar(this::showPage, () -> refresh(false, true, "button"));
 	private final Notice notice = new Notice();
 	private final Notice.Line errorLine = notice.addLine();
@@ -61,7 +67,16 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private final JPanel content = new JPanel();
 	private final JScrollPane scrollPane;
 	private final Timer countdownTimer = new Timer((int) COUNTDOWN_INTERVAL.toMillis(), e -> updateLive());
-	private final Timer refreshTimer = new Timer((int) REFRESH_INTERVAL.toMillis(), e -> refresh(true, false, "timer"));
+	private final Timer refreshTimer = new Timer((int) REFRESH_INTERVAL.toMillis(), e ->
+	{
+		refreshDueAt = Instant.now().plus(REFRESH_INTERVAL);
+		refresh(true, false, "timer");
+	});
+	private final Timer standingsTimer = new Timer(0, e ->
+	{
+		restartRefreshTimer();
+		refresh(true, false, "standings update");
+	});
 
 	private ClanData data;
 	/** When the data was last loaded from the endpoint; null while only the saved copy is shown. */
@@ -73,9 +88,13 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	private String shownPageId;
 	/** Countdowns and bars on the current page, updated in place every minute. */
 	private List<Runnable> liveUpdates = new ArrayList<>();
+	/** Whether the panel is open, so its timers run. */
+	private boolean open;
+	/** When the refresh timer next reloads the data. */
+	private Instant refreshDueAt;
 
 	@Inject
-	PvKneePanel(ClanDataClient client, BlockRegistry blocks, Icons icons, DevLog devLog, PlayerInfo playerInfo)
+	PvKneePanel(ClanDataClient client, BlockRegistry blocks, Icons icons, DevLog devLog, PlayerInfo playerInfo, PvKneeConfig config)
 	{
 		super(false);
 		this.client = client;
@@ -84,6 +103,8 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		this.devLog = devLog;
 		this.bingoView = new BingoView(devLog);
 		this.playerInfo = playerInfo;
+		this.config = config;
+		standingsTimer.setRepeats(false);
 
 		setLayout(new BorderLayout(0, 10));
 		setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -126,8 +147,10 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 			updateLive();
 		}
 
+		open = true;
 		countdownTimer.restart();
-		refreshTimer.restart();
+		restartRefreshTimer();
+		scheduleStandingsReload();
 	}
 
 	@Override
@@ -141,8 +164,39 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 	 */
 	void stopUpdates()
 	{
+		open = false;
 		countdownTimer.stop();
 		refreshTimer.stop();
+		standingsTimer.stop();
+	}
+
+	private void restartRefreshTimer()
+	{
+		refreshTimer.restart();
+		refreshDueAt = Instant.now().plus(REFRESH_INTERVAL);
+	}
+
+	/**
+	 * While the panel is open, reloads the data a few minutes after the clan script's next member update, so the new
+	 * standings show soon after the countdown ends. Not needed when the refresh timer reloads sooner.
+	 */
+	private void scheduleStandingsReload()
+	{
+		standingsTimer.stop();
+		Instant next = data == null || data.getMemberUpdates() == null ? null : data.getMemberUpdates().nextRunAt();
+		if (!open || next == null)
+		{
+			return;
+		}
+
+		Instant due = next.plus(STANDINGS_DELAY);
+		Instant now = Instant.now();
+		if (due.isAfter(now) && (refreshDueAt == null || refreshDueAt.isAfter(due)))
+		{
+			devLog.log("refresh: standings reload at {}", Times.time(due));
+			standingsTimer.setInitialDelay((int) Duration.between(now, due).toMillis());
+			standingsTimer.start();
+		}
 	}
 
 	/**
@@ -205,6 +259,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		errorLine.clear();
 		lastUpdatedLine.clear();
 		display(data);
+		scheduleStandingsReload();
 	}
 
 	/**
@@ -221,6 +276,7 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 		devLog.log("load: showing saved copy from {}", savedAt);
 		updatedAt = savedAt;
 		display(data);
+		scheduleStandingsReload();
 		if (!loading)
 		{
 			showLastUpdated();
@@ -325,7 +381,8 @@ class PvKneePanel extends PluginPanel implements PageNavigator
 
 		liveUpdates = new ArrayList<>();
 		bingoView.clearListeners();
-		BlockContext context = new BlockContext(data, colours, icons, this, playerInfo.get(), devLog, bingoView, liveUpdates);
+		BlockContext context = new BlockContext(data, colours, icons, this, playerInfo.get(), config.updateWomOnLogout(), devLog,
+			bingoView, liveUpdates);
 
 		content.removeAll();
 		for (Block block : page.getBlocks())

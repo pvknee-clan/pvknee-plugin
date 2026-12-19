@@ -152,7 +152,8 @@ public class PvKneePlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (PvKneeConfig.GROUP.equals(event.getGroup()) && "showTimesInUtc".equals(event.getKey()))
+		if (PvKneeConfig.GROUP.equals(event.getGroup())
+			&& ("showTimesInUtc".equals(event.getKey()) || "updateWomOnLogout".equals(event.getKey())))
 		{
 			Times.setUtc(config.showTimesInUtc());
 			SwingUtilities.invokeLater(() ->

@@ -19,4 +19,6 @@ public class ClanData
 	private Map<String, String> messages = new HashMap<>();
 	/** Null when there is no bingo. */
 	private Bingo bingo;
+	/** Null when the endpoint doesn't say when members are updated. */
+	private MemberUpdates memberUpdates;
 }

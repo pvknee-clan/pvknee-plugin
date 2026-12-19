@@ -39,6 +39,8 @@ public class BlockContext
 	PageNavigator pages;
 	/** The member in game when the page was built; the page is built again when it changes. */
 	PlayerState player;
+	/** Whether "Update Wise Old Man on logout" is on; the page is built again when it changes. */
+	boolean womOnLogout;
 	DevLog devLog;
 	/** The bingo page's selected team and tile. */
 	BingoView bingoView;

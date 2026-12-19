@@ -2,6 +2,7 @@ package com.pvknee.blocks;
 
 import com.pvknee.data.Block;
 import com.pvknee.data.Competition;
+import com.pvknee.data.MemberUpdates;
 import com.pvknee.data.Placing;
 import com.pvknee.ui.EmptyState;
 import com.pvknee.ui.Glyphs;
@@ -13,16 +14,20 @@ import com.pvknee.ui.Section;
 import com.pvknee.ui.SectionHeader;
 import com.pvknee.ui.Spacing;
 import com.pvknee.ui.ThemeColours;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.ui.DynamicGridLayout;
+import net.runelite.client.ui.FontManager;
 
 /**
  * A competition's standings as one ranked table with an optional button under it that opens the full standings on
- * Wise Old Man, or an invitation to take part while nobody has gained yet.
+ * Wise Old Man, or an invitation to take part while nobody has gained yet. Under either, a note says when the
+ * standings next update and whether the member's own logouts update them.
  */
 @Slf4j
 class LeaderboardBlock implements BlockRenderer
@@ -40,7 +45,33 @@ class LeaderboardBlock implements BlockRenderer
 		ThemeColours colours = context.getColours();
 		String label = block.setting("label", isBoss(competition) ? "Kills" : isSkill(competition) ? "XP gained" : "Gained");
 		SectionHeader header = new SectionHeader(block.setting("title", "Standings"), colours).withAside(() -> label, colours);
-		return new Section(header, standingsView(competition, block, context));
+		JPanel view = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.BLOCK_GAP));
+		view.setOpaque(false);
+		view.add(standingsView(competition, block, context));
+		view.add(context.liveLabel(() -> updateNote(context.getData().getMemberUpdates(), context.isWomOnLogout()),
+			colours.getMuted(), FontManager.getRunescapeSmallFont(), Labels.CONTENT_WIDTH, true));
+		return new Section(header, view);
+	}
+
+	/**
+	 * When the clan script next updates the standings, then what the member's logout setting does for them.
+	 */
+	private static String updateNote(MemberUpdates updates, boolean womOnLogout)
+	{
+		Instant next = updates == null ? null : updates.nextRunAt();
+		String when;
+		if (next == null)
+		{
+			when = "Standings update every hour";
+		}
+		else
+		{
+			Duration left = Duration.between(Instant.now(), next);
+			when = left.isNegative() || left.isZero() ? "Updating soon"
+				: "Next update in " + (left.toMinutes() < 1 ? "<1" : String.valueOf(left.toMinutes())) + " min";
+		}
+		return when + "\n" + (womOnLogout ? "Your stats are updated when you log out."
+			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out.");
 	}
 
 	private static JComponent standingsView(Competition competition, Block block, BlockContext context)
