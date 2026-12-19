@@ -61,8 +61,8 @@ Participate in boss/skill of the week, or view current events such as bingo boar
 
 - **Display:** **Show times in UTC** (off): all times in UTC instead of your local time.
 - **Chat:** **Login message** (off): this week's challenges in chat once each time you log in.
-- **Wise Old Man:** **Update on logout** (off): updates your Wise Old Man profile when you log out after
-  making progress, so your place in the challenges stays up to date.
+- **Wise Old Man:** **Update on logout** (off): updates your Wise Old Man profile each time you log out, so your
+  place in the challenges stays up to date.
 - **Bingo** (all on): **Team icons in chat**, **Team icons above heads** and
   **Bingo team overlay**.
 
@@ -93,7 +93,7 @@ each service can see your IP address.
 - The last clan data that loaded successfully, in RuneLite's plugin data folder, so the panel can still show
   something, with a "Last updated" time, when the clan's endpoint cannot be reached.
 - With **Update Wise Old Man on logout** on, when each name was last sent, in RuneLite's settings, so it is sent at
-  most once every 10 minutes even across restarts.
+  most once a minute per name even across restarts.
 
 ## Licence
 
