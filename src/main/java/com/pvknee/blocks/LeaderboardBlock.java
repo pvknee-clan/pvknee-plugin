@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 
@@ -54,8 +55,8 @@ class LeaderboardBlock implements BlockRenderer
 	}
 
 	/**
-	 * When the panel next reloads the board, set a little apart from the lines that only inform: how often members'
-	 * stats update and what the member's logout setting does for them.
+	 * When the panel next reloads the board, set a little apart from the lines that only inform: that profiles update
+	 * hourly, and whether the member's logouts update theirs (green), or where to turn that on (red).
 	 */
 	private static JComponent updateNote(BlockContext context)
 	{
@@ -64,9 +65,13 @@ class LeaderboardBlock implements BlockRenderer
 		JPanel note = new JPanel(new DynamicGridLayout(0, 1, 0, Spacing.TITLE_GAP));
 		note.setOpaque(false);
 		note.add(context.liveLabel(() -> boardLine(context.getNextBoardLoad().get()), muted, font, Labels.CONTENT_WIDTH, true));
-		note.add(Labels.label("Profiles are auto-updated hourly\n" + (context.isWomOnLogout() ? "Your stats are also updated when you log out."
-			: "Enable Update Wise Old Man on logout in the plugin settings to update your stats when you log out."),
-			muted, font, Labels.CONTENT_WIDTH, true));
+		JPanel info = new JPanel(new DynamicGridLayout(0, 1, 0, 0));
+		info.setOpaque(false);
+		info.add(Labels.label("Profiles are auto-updated hourly", muted, font, Labels.CONTENT_WIDTH, true));
+		info.add(context.isWomOnLogout()
+			? Labels.label("Your profile is also updated on log-out", ThemeColours.DONE, font, Labels.CONTENT_WIDTH, true)
+			: Labels.label("Enable log out updates in the plugin settings", ColorScheme.PROGRESS_ERROR_COLOR, font, Labels.CONTENT_WIDTH, true));
+		note.add(info);
 		return note;
 	}
 
