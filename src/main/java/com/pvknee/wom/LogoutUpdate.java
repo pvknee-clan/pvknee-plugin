@@ -8,25 +8,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Set;
-import java.util.regex.Pattern;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.WorldType;
-import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
-import net.runelite.api.events.GameTick;
-import net.runelite.api.events.StatChanged;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.plugins.Plugin;
-import net.runelite.client.plugins.PluginManager;
-import net.runelite.client.plugins.xpupdater.XpUpdaterConfig;
-import net.runelite.client.plugins.xpupdater.XpUpdaterPlugin;
 import net.runelite.client.util.Text;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -38,31 +32,24 @@ import okhttp3.Response;
 
 /**
  * When the member logs out with "Update Wise Old Man on logout" on, asks Wise Old Man to update the name they were
- * logged in as, so the challenge standings are more up to date. Only after progress this session (over 100 xp, or a
- * kill or completion count), on a normal world, when XP Updater won't send it for this logout itself, and at most
- * once per 10 minutes per name, even across restarts.
+ * logged in as, so the challenge standings are up to date. Sent on every logout from a normal world, at most once a
+ * minute per name, even across restarts. A failed update is tried once more a few seconds later, except when Wise Old
+ * Man says too many requests.
  */
 @Singleton
 public class LogoutUpdate
 {
 	private static final HttpUrl PLAYERS_URL = HttpUrl.get("https://api.wiseoldman.net/v2/players");
-	private static final String USER_AGENT = "PvKnee-RuneLite-Plugin/1.0";
-	private static final Duration MIN_GAP = Duration.ofMinutes(10);
-	/** Sessions that gain more xp than this are sent; less counts as no real progress. */
-	private static final long MIN_XP_GAINED = 100;
-	/** RuneLite's {@code XpUpdaterPlugin} only sends a logout update after gaining more xp than this. */
-	private static final long XP_UPDATER_THRESHOLD = 10_000;
-	/** Where the time of the last update for a name is kept in the plugin's config. */
+	private static final String USER_AGENT = "PvKnee-RuneLite-Plugin/1.2";
+	/** The shortest time between two updates for the same name, so a quick relog doesn't send twice. */
+	private static final Duration MIN_GAP = Duration.ofSeconds(60);
+	private static final Duration RETRY_DELAY = Duration.ofSeconds(5);
+	private static final int TOO_MANY_REQUESTS = 429;
+	/** Where the time of the last successful update for a name is kept in the plugin's config. */
 	private static final String SENT_KEY_PREFIX = "womUpdatedAt_";
 	/** Worlds whose progress Wise Old Man doesn't track. */
 	private static final Set<WorldType> SKIPPED_WORLDS = EnumSet.of(WorldType.SEASONAL, WorldType.DEADMAN,
 		WorldType.TOURNAMENT_WORLD, WorldType.BETA_WORLD, WorldType.FRESH_START_WORLD, WorldType.NOSAVE_MODE);
-	/**
-	 * Kill and completion count messages, as RuneLite's chat commands match them, e.g. "Your Vorkath kill count is:
-	 * 123." or "Your completed Chambers of Xeric count is: 45."
-	 */
-	private static final Pattern COUNT_MESSAGE = Pattern.compile(
-		"Your (?:completion count for |subdued |completed )?.+? (?:(?:kill|harvest|lap|completion) )?(?:count )?is: [0-9,]+");
 
 	private final Client client;
 	private final ClientThread clientThread;
@@ -71,20 +58,17 @@ public class LogoutUpdate
 	private final OkHttpClient okHttpClient;
 	private final PvKneeConfig config;
 	private final ConfigManager configManager;
-	private final PluginManager pluginManager;
-	private final XpUpdaterConfig xpUpdaterConfig;
+	private final ScheduledExecutorService executor;
 	private final DevLog devLog;
 
 	private boolean loggedIn;
-	/** Total xp at the start of this session; -1 until the first tick after login. */
-	private long startXp = -1;
-	private long latestXp;
-	private boolean countSeen;
 	private boolean normalWorld;
+	/** The pending second try after a failed update; null when there is none. */
+	private volatile ScheduledFuture<?> retry;
 
 	@Inject
 	LogoutUpdate(Client client, ClientThread clientThread, EventBus eventBus, PlayerInfo playerInfo, OkHttpClient okHttpClient,
-		PvKneeConfig config, ConfigManager configManager, PluginManager pluginManager, DevLog devLog)
+		PvKneeConfig config, ConfigManager configManager, ScheduledExecutorService executor, DevLog devLog)
 	{
 		this.client = client;
 		this.clientThread = clientThread;
@@ -93,8 +77,7 @@ public class LogoutUpdate
 		this.okHttpClient = okHttpClient;
 		this.config = config;
 		this.configManager = configManager;
-		this.pluginManager = pluginManager;
-		this.xpUpdaterConfig = configManager.getConfig(XpUpdaterConfig.class);
+		this.executor = executor;
 		this.devLog = devLog;
 	}
 
@@ -105,7 +88,8 @@ public class LogoutUpdate
 		{
 			if (client.getGameState() == GameState.LOGGED_IN)
 			{
-				startSession();
+				loggedIn = true;
+				normalWorld = isNormalWorld();
 			}
 		});
 	}
@@ -114,6 +98,12 @@ public class LogoutUpdate
 	{
 		eventBus.unregister(this);
 		loggedIn = false;
+		ScheduledFuture<?> pending = retry;
+		if (pending != null)
+		{
+			pending.cancel(false);
+			retry = null;
+		}
 	}
 
 	@Subscribe
@@ -121,10 +111,7 @@ public class LogoutUpdate
 	{
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
-			if (!loggedIn)
-			{
-				startSession();
-			}
+			loggedIn = true;
 			normalWorld = isNormalWorld();
 		}
 		else if (event.getGameState() == GameState.LOGIN_SCREEN && loggedIn)
@@ -135,46 +122,6 @@ public class LogoutUpdate
 				update(playerInfo.lastName());
 			}
 		}
-	}
-
-	@Subscribe
-	public void onGameTick(GameTick event)
-	{
-		if (loggedIn && startXp < 0)
-		{
-			startXp = client.getOverallExperience();
-			latestXp = startXp;
-		}
-	}
-
-	@Subscribe
-	public void onStatChanged(StatChanged event)
-	{
-		if (loggedIn && startXp >= 0)
-		{
-			latestXp = client.getOverallExperience();
-		}
-	}
-
-	@Subscribe
-	public void onChatMessage(ChatMessage event)
-	{
-		if (loggedIn && !countSeen
-			&& (event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM)
-			&& COUNT_MESSAGE.matcher(Text.removeTags(event.getMessage())).find())
-		{
-			countSeen = true;
-			devLog.log("wom: count message seen");
-		}
-	}
-
-	private void startSession()
-	{
-		loggedIn = true;
-		startXp = -1;
-		latestXp = 0;
-		countSeen = false;
-		normalWorld = isNormalWorld();
 	}
 
 	private boolean isNormalWorld()
@@ -190,53 +137,27 @@ public class LogoutUpdate
 		}
 
 		String player = Text.toJagexName(name);
-		long gained = startXp < 0 ? 0 : latestXp - startXp;
-		if (!countSeen && gained <= MIN_XP_GAINED)
-		{
-			devLog.log("wom: {} made too little progress ({} xp, no counts), skipped", player, gained);
-			return;
-		}
 		if (!normalWorld)
 		{
 			devLog.log("wom: not a normal world, skipped");
 			return;
 		}
-		if (xpUpdaterSends(gained))
-		{
-			devLog.log("wom: XP Updater sends this update, skipped");
-			return;
-		}
 
 		String key = SENT_KEY_PREFIX + Text.standardize(player).replace(' ', '_');
-		Instant now = Instant.now();
 		Long last = configManager.getConfiguration(PvKneeConfig.GROUP, key, Long.class);
-		if (last != null && now.isBefore(Instant.ofEpochMilli(last).plus(MIN_GAP)))
+		if (last != null && Instant.now().isBefore(Instant.ofEpochMilli(last).plus(MIN_GAP)))
 		{
-			devLog.log("wom: {} was updated less than 10 minutes ago, skipped", player);
+			devLog.log("wom: {} was updated less than a minute ago, skipped", player);
 			return;
 		}
-		configManager.setConfiguration(PvKneeConfig.GROUP, key, now.toEpochMilli());
-		send(player);
+		send(player, key, true);
 	}
 
 	/**
-	 * Whether RuneLite's XP Updater will send its own update for this logout: it is on, its Wise Old Man option is
-	 * ticked and the session gained more than its threshold.
+	 * Sends the update and, once it succeeds, remembers when under {@code key}. With {@code mayRetry}, a failure other
+	 * than too many requests is tried once more after a few seconds.
 	 */
-	private boolean xpUpdaterSends(long gained)
-	{
-		if (gained <= XP_UPDATER_THRESHOLD)
-		{
-			return false;
-		}
-		Plugin plugin = pluginManager.getPlugins().stream()
-			.filter(p -> p instanceof XpUpdaterPlugin)
-			.findFirst()
-			.orElse(null);
-		return plugin != null && pluginManager.isPluginActive(plugin) && xpUpdaterConfig.wiseoldman();
-	}
-
-	private void send(String player)
+	private void send(String player, String key, boolean mayRetry)
 	{
 		devLog.log("wom: updating {}", player);
 		Request request = new Request.Builder()
@@ -251,6 +172,7 @@ public class LogoutUpdate
 			public void onFailure(Call call, IOException e)
 			{
 				devLog.log("wom: update for {} failed, {}", player, e.getMessage(), e);
+				retryLater(player, key, mayRetry);
 			}
 
 			@Override
@@ -259,13 +181,33 @@ public class LogoutUpdate
 				response.close();
 				if (response.isSuccessful())
 				{
+					configManager.setConfiguration(PvKneeConfig.GROUP, key, Instant.now().toEpochMilli());
 					devLog.log("wom: {} updated", player);
+				}
+				else if (response.code() == TOO_MANY_REQUESTS)
+				{
+					devLog.log("wom: update for {} refused, too many requests, not retried", player);
 				}
 				else
 				{
 					devLog.log("wom: update for {} failed, response {}", player, response.code());
+					retryLater(player, key, mayRetry);
 				}
 			}
 		});
+	}
+
+	private void retryLater(String player, String key, boolean mayRetry)
+	{
+		if (!mayRetry)
+		{
+			return;
+		}
+		devLog.log("wom: retrying {} in {} seconds", player, RETRY_DELAY.getSeconds());
+		retry = executor.schedule(() ->
+		{
+			retry = null;
+			send(player, key, false);
+		}, RETRY_DELAY.toMillis(), TimeUnit.MILLISECONDS);
 	}
 }
